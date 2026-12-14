@@ -56,7 +56,7 @@ const fn opt() {
     #[rlp(trailing)]
     struct Options2<T> {
         a: Option<T>,
-        #[rlp(default)]
+        #[rlp(default, skip)]
         b: Option<T>,
     }
 }

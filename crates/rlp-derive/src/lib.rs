@@ -91,4 +91,33 @@ mod tests {
         }
         assert!(impl_max_encoded_len(&invalid[2]).is_err());
     }
+
+    #[test]
+    fn default_without_skip_is_rejected_by_encodable() {
+        // The encoder writes `a` but the decoder never reads it, so `S { a: 5, b: None }` would
+        // encode to `c1 05` and decode back as `S { a: 0, b: Some(5) }`.
+        let decode_only: DeriveInput = parse_quote! {
+            #[rlp(trailing)]
+            struct S { #[rlp(default)] a: u64, b: Option<u64> }
+        };
+        let err = impl_encodable(&decode_only).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "`#[rlp(default)]` only affects decoding: add `#[rlp(skip)]` so the encoder omits \
+             the field too"
+        );
+
+        // A decoder alone may still fill a field with its default value.
+        assert!(impl_decodable(&decode_only).is_ok());
+
+        // `skip` in the same attribute or in a separate one makes both sides agree.
+        let skipped: [DeriveInput; 2] = [
+            parse_quote! { struct S { #[rlp(default, skip)] a: u64, b: u64 } },
+            parse_quote! { struct S { #[rlp(default)] #[rlp(skip)] a: u64, b: u64 } },
+        ];
+        for input in &skipped {
+            assert!(impl_encodable(input).is_ok());
+            assert!(impl_decodable(input).is_ok());
+        }
+    }
 }
