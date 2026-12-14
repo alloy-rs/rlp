@@ -91,4 +91,42 @@ mod tests {
         }
         assert!(impl_max_encoded_len(&invalid[2]).is_err());
     }
+
+    #[test]
+    fn wrapper_rlp_options_are_rejected() {
+        // A wrapper encodes and decodes its only field as-is, with no `rlp` option.
+        let valid: DeriveInput = parse_quote! { struct W([u8; 40]); };
+        assert!(impl_encodable_wrapper(&valid).is_ok());
+        assert!(impl_decodable_wrapper(&valid).is_ok());
+
+        // `skip` would give `MaxEncodedLen` a length of 1 while the encoding is 41 bytes long.
+        // The other options would be ignored, and the rest are typos.
+        let invalid: [DeriveInput; 7] = [
+            parse_quote! { struct W(#[rlp(skip)] [u8; 40]); },
+            parse_quote! { struct W(#[rlp(default)] [u8; 40]); },
+            parse_quote! { struct W { #[rlp(skip, default)] inner: [u8; 40] } },
+            parse_quote! { struct W(#[rlp(skpi)] [u8; 40]); },
+            parse_quote! { #[rlp(trailng)] struct W([u8; 40]); },
+            parse_quote! { #[rlp(trailing(cannonical))] struct W([u8; 40]); },
+            parse_quote! { #[rlp(trailing)] struct W(Option<u64>); },
+        ];
+        for input in &invalid {
+            assert!(impl_encodable_wrapper(input).is_err());
+            assert!(impl_decodable_wrapper(input).is_err());
+        }
+
+        // The error names the derive and points at the rejected option.
+        let err = impl_encodable_wrapper(&invalid[0]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "`rlp` options are not supported by `RlpEncodableWrapper`, which takes its only \
+             field as-is"
+        );
+        let err = impl_decodable_wrapper(&invalid[6]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "`rlp` options are not supported by `RlpDecodableWrapper`, which takes its only \
+             field as-is"
+        );
+    }
 }

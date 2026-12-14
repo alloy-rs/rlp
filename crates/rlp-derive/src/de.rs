@@ -1,6 +1,7 @@
 use crate::utils::{
     attributes_include, field_ident, is_optional, make_generics, option_inner_type, parse_struct,
-    parse_trailing_opts, validate_field_attrs, TrailingOpts, EMPTY_STRING_CODE,
+    parse_trailing_opts, validate_field_attrs, validate_wrapper_attrs, TrailingOpts,
+    EMPTY_STRING_CODE,
 };
 use proc_macro2::TokenStream;
 use quote::quote;
@@ -101,6 +102,7 @@ pub(crate) fn impl_decodable_wrapper(ast: &syn::DeriveInput) -> Result<TokenStre
         let msg = "`RlpEncodableWrapper` is only defined for structs with one field.";
         return Err(Error::new(ast.ident.span(), msg));
     }
+    validate_wrapper_attrs(ast, &body.fields, "RlpDecodableWrapper")?;
 
     let name = &ast.ident;
     let generics = make_generics(&ast.generics, quote!(alloy_rlp::Decodable));

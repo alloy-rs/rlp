@@ -64,6 +64,28 @@ pub(crate) fn validate_field_attrs(fields: &Fields) -> Result<()> {
     Ok(())
 }
 
+/// Rejects every `#[rlp(...)]` option on a wrapper, which takes none: `skip` would break `MaxEncodedLen`.
+pub(crate) fn validate_wrapper_attrs(
+    ast: &syn::DeriveInput,
+    fields: &Fields,
+    derive_attr: &str,
+) -> Result<()> {
+    let field_attrs = fields.iter().flat_map(|field| &field.attrs);
+    for attr in ast.attrs.iter().chain(field_attrs) {
+        if attr.path().is_ident("rlp") {
+            if let Meta::List(meta) = &attr.meta {
+                meta.parse_nested_meta(|meta| {
+                    Err(meta.error(format!(
+                        "`rlp` options are not supported by `{derive_attr}`, which takes its only \
+                         field as-is"
+                    )))
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) const EMPTY_STRING_CODE: u8 = 0x80;
 
 pub(crate) fn parse_struct<'a>(
