@@ -7,6 +7,7 @@ use core::{
 };
 
 const NON_ZERO_INTEGER_ERROR: &str = "non-zero integer cannot be zero";
+const NO_PROGRESS_ERROR: &str = "list item consumed no input";
 
 /// A type that can be decoded from an RLP blob.
 pub trait Decodable: Sized {
@@ -29,12 +30,23 @@ impl<'a> Rlp<'a> {
     }
 
     /// Decode the next item from the buffer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the item fails to decode or consumes no input, so a zero-width item
+    /// such as `PhantomData` cannot be read through this cursor.
     #[inline]
     pub fn get_next<T: Decodable>(&mut self) -> Result<Option<T>> {
         if self.payload_view.is_empty() {
             Ok(None)
         } else {
-            T::decode(&mut self.payload_view).map(Some)
+            let len = self.payload_view.len();
+            let item = T::decode(&mut self.payload_view)?;
+            // An item that reads nothing would leave the payload unchanged and yield forever.
+            if self.payload_view.len() >= len {
+                return Err(Error::Custom(NO_PROGRESS_ERROR));
+            }
+            Ok(Some(item))
         }
     }
 }
@@ -212,12 +224,20 @@ impl Decodable for alloc::string::String {
 ///
 /// # Errors
 ///
-/// Returns an error if the input is not a valid RLP list or any item fails to decode.
+/// Returns an error if the input is not a valid RLP list, any item fails to decode, or an item
+/// consumes no input from a non-empty payload.
 #[inline]
 pub fn decode_append<T: Decodable>(buf: &mut &[u8], out: &mut alloc::vec::Vec<T>) -> Result<()> {
     let mut payload = Header::decode_bytes(buf, true)?;
     while !payload.is_empty() {
-        out.push(T::decode(&mut payload)?);
+        let len = payload.len();
+        let item = T::decode(&mut payload)?;
+        // An item that reads nothing, such as a phantom type, would loop forever on this payload.
+        // No such list encodes to a non-empty payload, so the input is invalid.
+        if payload.len() >= len {
+            return Err(Error::Custom(NO_PROGRESS_ERROR));
+        }
+        out.push(item);
     }
     Ok(())
 }
@@ -694,5 +714,66 @@ mod tests {
         check_decode_exact::<String>("test1234".into());
         check_decode_exact::<Vec<u64>>(vec![]);
         check_decode_exact::<Vec<u64>>(vec![0; 4]);
+    }
+
+    /// Reads nothing and errors after four reads, so a regression fails instead of looping.
+    #[derive(Debug, PartialEq)]
+    struct ZeroWidth;
+
+    static ZERO_WIDTH_READS: core::sync::atomic::AtomicUsize =
+        core::sync::atomic::AtomicUsize::new(0);
+
+    impl Decodable for ZeroWidth {
+        fn decode(_buf: &mut &[u8]) -> Result<Self> {
+            let reads = ZERO_WIDTH_READS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+            if reads >= 4 {
+                return Err(Error::Custom("zero-width item read too often"));
+            }
+            Ok(Self)
+        }
+    }
+
+    #[test]
+    fn list_rejects_items_that_consume_no_input() {
+        // A phantom item decodes from zero bytes, and its list always encodes as `c0`.
+        assert_eq!(encode(vec![PhantomData::<u8>; 3]), hex!("c0"));
+        check_decode::<Vec<PhantomData<u8>>, _>([(Ok(vec![]), &hex!("c0")[..])]);
+
+        // Fixture state: a one-byte list payload `00` that no zero-width item ever reads.
+        // Decoding must fail at the first item instead of pushing items forever.
+        let input = hex!("c100");
+        assert_eq!(
+            Vec::<ZeroWidth>::decode(&mut &input[..]),
+            Err(Error::Custom(NO_PROGRESS_ERROR))
+        );
+
+        // The check runs on the length, so phantom items and their wrappers fail the same way.
+        assert_eq!(
+            Vec::<PhantomData<u8>>::decode(&mut &input[..]),
+            Err(Error::Custom(NO_PROGRESS_ERROR))
+        );
+        assert_eq!(
+            Vec::<alloc::rc::Rc<PhantomData<u8>>>::decode(&mut &input[..]),
+            Err(Error::Custom(NO_PROGRESS_ERROR))
+        );
+    }
+
+    #[test]
+    fn rlp_get_next_rejects_items_that_consume_no_input() {
+        // Fixture state: the same list `c1 00`, read item by item.
+        let mut rlp = Rlp::new(&hex!("c100")).unwrap();
+
+        // The first read must fail; a decoder that loops would yield `Some` on every read.
+        // The loop is bounded so that a regression fails here instead of hanging.
+        for _ in 0..4 {
+            match rlp.get_next::<PhantomData<u8>>() {
+                Ok(Some(_)) => continue,
+                result => {
+                    assert_eq!(result, Err(Error::Custom(NO_PROGRESS_ERROR)));
+                    return;
+                }
+            }
+        }
+        panic!("get_next yields phantom items from a payload it never consumes");
     }
 }
