@@ -128,7 +128,7 @@ fn decodable_field(
 ) -> TokenStream {
     let ident = field_ident(index, field);
 
-    if attributes_include(&field.attrs, "default") {
+    if reads_default(field) {
         quote! { #ident: alloy_rlp::private::Default::default(), }
     } else if is_opt {
         if trailing_opts.no_gaps {
@@ -176,4 +176,9 @@ fn decodable_field(
     } else {
         quote! { #ident: alloy_rlp::Decodable::decode(b)?, }
     }
+}
+
+/// Returns whether the field reads no input and decodes as its default value.
+fn reads_default(field: &syn::Field) -> bool {
+    attributes_include(&field.attrs, "default") || attributes_include(&field.attrs, "skip")
 }

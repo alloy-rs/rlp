@@ -239,6 +239,44 @@ fn skip_field() {
     assert_eq!(decoded.value, 42);
 }
 
+/// Test that a field with `#[rlp(skip)]` alone decodes as its default before a trailing field.
+#[test]
+fn skip_field_decodes_default_trailing() {
+    #[derive(RlpEncodable, RlpDecodable, PartialEq, Debug)]
+    #[rlp(trailing)]
+    struct S {
+        #[rlp(skip)]
+        a: u64,
+        b: Option<u64>,
+    }
+
+    // Only `b` reaches the wire: a one-byte list holding the integer 9.
+    let encoded = encode(S { a: 1, b: Some(9) });
+    assert_eq!(encoded, [0xc1, 0x09]);
+
+    // The byte 0x09 belongs to `b`; `a` takes its default and reads nothing.
+    let decoded = S::decode(&mut encoded.as_slice()).unwrap();
+    assert_eq!(decoded, S { a: 0, b: Some(9) });
+}
+
+/// Test that a field with `#[rlp(skip)]` alone decodes as its default without trailing fields.
+#[test]
+fn skip_field_decodes_default() {
+    #[derive(RlpEncodable, RlpDecodable, PartialEq, Debug)]
+    struct S {
+        #[rlp(skip)]
+        a: u64,
+        b: u64,
+    }
+
+    let encoded = encode(S { a: 1, b: 9 });
+    assert_eq!(encoded, [0xc1, 0x09]);
+
+    // Reading `a` from the wire would consume 0x09 and leave `b` without input.
+    let decoded = S::decode(&mut encoded.as_slice()).unwrap();
+    assert_eq!(decoded, S { a: 0, b: 9 });
+}
+
 /// Test that derived encoding of `Vec` fields matches the manual encoding.
 #[test]
 fn vec_fields_encode() {
