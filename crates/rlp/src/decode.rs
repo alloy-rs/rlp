@@ -250,15 +250,15 @@ wrap_impl! {
     [T: Decodable] <alloc::rc::Rc<T>>::new(T),
     #[cfg(target_has_atomic = "ptr")]
     [T: Decodable] <alloc::sync::Arc<T>>::new(T),
+    [T: Clone + Decodable] <alloc::borrow::Cow<'_, T>>::Owned(T),
+    [] <alloc::borrow::Cow<'_, str>>::Owned(alloc::string::String),
 }
 
-impl<T: ?Sized + alloc::borrow::ToOwned> Decodable for alloc::borrow::Cow<'_, T>
-where
-    T::Owned: Decodable,
-{
+// A byte slice encodes as a string, while its owned vector decodes from a list.
+impl Decodable for alloc::borrow::Cow<'_, [u8]> {
     #[inline]
     fn decode(buf: &mut &[u8]) -> Result<Self> {
-        T::Owned::decode(buf).map(Self::Owned)
+        Header::decode_bytes(buf, false).map(|bytes| Self::Owned(bytes.to_vec()))
     }
 }
 
@@ -362,7 +362,7 @@ mod tests {
     use hex_literal::hex;
 
     #[allow(unused_imports)]
-    use alloc::{string::String, vec::Vec};
+    use alloc::{borrow::Cow, string::String, vec::Vec};
 
     fn check_decode<'a, T, IT>(fixtures: IT)
     where
@@ -413,6 +413,22 @@ mod tests {
             ),
             (Err(Error::UnexpectedList), &hex!("C0")[..]),
         ])
+    }
+
+    #[test]
+    fn rlp_cow() {
+        // A borrowed byte slice encodes as a string, so it must decode from one.
+        check_decode::<Cow<'_, [u8]>, _>([
+            (Ok(Cow::Borrowed(&b"abc"[..])), &hex!("83616263")[..]),
+            (Ok(Cow::Borrowed(&[][..])), &hex!("80")[..]),
+            (Err(Error::UnexpectedList), &hex!("C3616263")[..]),
+        ]);
+        check_decode::<Cow<'_, str>, _>([
+            (Ok(Cow::Borrowed("abc")), &hex!("83616263")[..]),
+            (Err(Error::UnexpectedList), &hex!("C3616263")[..]),
+        ]);
+        check_decode::<Cow<'_, [u8; 3]>, _>([(Ok(Cow::Owned(*b"abc")), &hex!("83616263")[..])]);
+        check_decode::<Cow<'_, u64>, _>([(Ok(Cow::Owned(0xBBCCB5)), &hex!("83BBCCB5")[..])]);
     }
 
     #[test]
