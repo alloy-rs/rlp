@@ -365,15 +365,14 @@ pub fn encode<T: Encodable>(value: T) -> Vec<u8> {
 #[cfg(feature = "arrayvec")]
 #[inline]
 pub fn encode_fixed_size<T: MaxEncodedLen<LEN>, const LEN: usize>(value: &T) -> ArrayVec<u8, LEN> {
-    let mut vec = ArrayVec::<u8, LEN>::new();
-
-    // SAFETY: We're casting uninitalized memory to a slice of bytes to be written into.
-    let mut out = unsafe { core::slice::from_raw_parts_mut(vec.as_mut_ptr(), LEN) };
+    // A `&mut [u8]` must point to initialized bytes, so the buffer starts zeroed.
+    let mut buf = [0u8; LEN];
+    let mut out = &mut buf[..];
     value.encode(&mut out);
     let written = LEN - out.len();
 
-    // SAFETY: `written <= LEN` and all bytes are initialized.
-    unsafe { vec.set_len(written) };
+    let mut vec = ArrayVec::from(buf);
+    vec.truncate(written);
     vec
 }
 
