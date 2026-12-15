@@ -64,6 +64,32 @@ pub(crate) fn validate_field_attrs(fields: &Fields) -> Result<()> {
     Ok(())
 }
 
+/// Rejects a field marked `default` but not `skip`, which the encoder writes and the decoder skips.
+pub(crate) fn validate_default_is_skipped(fields: &Fields) -> Result<()> {
+    for field in fields {
+        if attributes_include(&field.attrs, "skip") {
+            continue;
+        }
+        for attr in &field.attrs {
+            if attr.path().is_ident("rlp") {
+                if let Meta::List(meta) = &attr.meta {
+                    meta.parse_nested_meta(|meta| {
+                        if meta.path.is_ident("default") {
+                            Err(meta.error(
+                                "`#[rlp(default)]` only affects decoding: add `#[rlp(skip)]` so \
+                                 the encoder omits the field too",
+                            ))
+                        } else {
+                            Ok(())
+                        }
+                    })?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(crate) const EMPTY_STRING_CODE: u8 = 0x80;
 
 pub(crate) fn parse_struct<'a>(

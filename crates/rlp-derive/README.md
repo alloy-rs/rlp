@@ -4,11 +4,14 @@ This crate provides derive macros for traits defined in
 [`alloy-rlp`](https://docs.rs/alloy-rlp). See that crate's documentation for
 more information.
 
-This library also supports up to 1 `#[rlp(default)]` in a struct, which is
-similar to [`#[serde(default)]`](https://serde.rs/field-attrs.html#default)
-with the caveat that we use the `Default` value if the field deserialization
-fails, as we don't serialize field names and there is no way to tell if it is
-present or not.
+`#[rlp(default)]` does not read the field when decoding: it is set to its
+`Default` value and no bytes are consumed for it.
+
+A struct that derives `RlpEncodable` must mark every `default` field with
+`#[rlp(skip)]` too, so that the encoder leaves it out as well. Without `skip`,
+the encoder would write the field but the decoder would not read it, so its
+bytes would land in a later field or make decoding fail; the derive rejects
+this with a compile error.
 
 Optional trailing fields can be enabled with `#[rlp(trailing)]`.
 

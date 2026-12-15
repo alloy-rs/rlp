@@ -1,6 +1,6 @@
 use crate::utils::{
     attributes_include, field_ident, is_optional, make_generics, parse_struct, parse_trailing_opts,
-    validate_field_attrs, TrailingOpts, EMPTY_STRING_CODE,
+    validate_default_is_skipped, validate_field_attrs, TrailingOpts, EMPTY_STRING_CODE,
 };
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -10,6 +10,7 @@ use syn::{Error, Result};
 pub(crate) fn impl_encodable(ast: &syn::DeriveInput) -> Result<TokenStream> {
     let body = parse_struct(ast, "RlpEncodable")?;
     validate_field_attrs(&body.fields)?;
+    validate_default_is_skipped(&body.fields)?;
 
     let mut fields = body
         .fields
