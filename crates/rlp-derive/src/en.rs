@@ -1,6 +1,6 @@
 use crate::utils::{
     attributes_include, field_ident, is_optional, make_generics, parse_struct, parse_trailing_opts,
-    validate_field_attrs, TrailingOpts, EMPTY_STRING_CODE,
+    validate_field_attrs, validate_wrapper_attrs, TrailingOpts, EMPTY_STRING_CODE,
 };
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -117,6 +117,7 @@ pub(crate) fn impl_encodable_wrapper(ast: &syn::DeriveInput) -> Result<TokenStre
             return Err(Error::new(name.span(), msg));
         }
     };
+    validate_wrapper_attrs(ast, &body.fields, "RlpEncodableWrapper")?;
 
     Ok(quote! {
         const _: () = {
