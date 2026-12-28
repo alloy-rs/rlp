@@ -1,4 +1,4 @@
-use crate::{decode::static_left_pad, Error, Result, EMPTY_LIST_CODE, EMPTY_STRING_CODE};
+use crate::{Error, Result, EMPTY_LIST_CODE, EMPTY_STRING_CODE};
 use bytes::{Buf, BufMut};
 use core::hint::unreachable_unchecked;
 
@@ -53,7 +53,14 @@ impl Header {
                 let len = unsafe { buf.get_unchecked(..len_of_len) };
                 buf.advance(len_of_len);
 
-                let len = u64::from_be_bytes(static_left_pad(len)?);
+                if len[0] == 0 {
+                    return Err(Error::LeadingZero);
+                }
+                let len = match *len {
+                    [a] => a as u64,
+                    [a, b] => u16::from_be_bytes([a, b]) as u64,
+                    _ => len.iter().fold(0u64, |v, &b| v << 8 | b as u64),
+                };
                 payload_length =
                     usize::try_from(len).map_err(|_| Error::Custom("Input too big"))?;
                 if payload_length < 56 {
@@ -125,7 +132,27 @@ impl Header {
             return Ok(PayloadView::String(payload));
         }
 
-        let mut items = alloc::vec::Vec::new();
+        // First pass: validate every item and count them, so the vector is allocated once. Lists of
+        // up to `STACK` items are sliced during this pass, avoiding a second one.
+        const STACK: usize = 32;
+        let mut stack = [&[][..]; STACK];
+        let mut count = 0;
+        let mut rest = payload;
+        while !rest.is_empty() {
+            let item_start = rest;
+            let Self { payload_length, .. } = Self::decode(&mut rest)?;
+            // SAFETY: this is already checked in `decode`
+            unsafe { advance_unchecked(&mut rest, payload_length) };
+            if count < STACK {
+                stack[count] = &item_start[..item_start.len() - rest.len()];
+            }
+            count += 1;
+        }
+        if count <= STACK {
+            return Ok(PayloadView::List(stack[..count].to_vec()));
+        }
+
+        let mut items = alloc::vec::Vec::with_capacity(count);
         while !payload.is_empty() {
             // store the start of the current item for later slice creation
             let item_start = payload;
@@ -207,6 +234,7 @@ mod tests {
     use crate::Encodable;
     use alloc::vec::Vec;
     use core::fmt::Debug;
+    use hex_literal::hex;
 
     fn check_decode_raw_list<T: Encodable + Debug>(input: Vec<T>) {
         let encoded = crate::encode(&input);
@@ -251,5 +279,56 @@ mod tests {
         check_decode_raw_string("");
         check_decode_raw_string(" ");
         check_decode_raw_string("test1234");
+    }
+
+    #[test]
+    fn decode_raw_list_lengths_around_stack_limit() {
+        for count in 30..=35 {
+            check_decode_raw_list(vec![1u64; count]);
+            check_decode_raw_list((0..count as u64).map(|i| vec![i; i as usize % 4]).collect());
+        }
+    }
+
+    #[test]
+    fn decode_raw_error_after_stack_limit() {
+        for count in 30..=35 {
+            // `count` valid items, then a string header claiming a byte that is missing.
+            let mut payload = vec![0x01; count];
+            payload.push(0x81);
+            let mut encoded = Vec::new();
+            Header { list: true, payload_length: payload.len() }.encode(&mut encoded);
+            encoded.extend_from_slice(&payload);
+            assert_eq!(
+                Header::decode_raw(&mut encoded.as_slice()).err(),
+                Some(Error::InputTooShort)
+            );
+        }
+    }
+
+    #[test]
+    fn decode_long_length() {
+        for (len, len_of_len) in [(56, 1), (256, 2), (0x10000, 3)] {
+            for (code, list) in [(0xB7, false), (0xF7, true)] {
+                let mut input = vec![code + len_of_len as u8];
+                input.extend_from_slice(&(len as u64).to_be_bytes()[8 - len_of_len..]);
+                input.resize(1 + len_of_len + len, 0);
+                let mut buf = input.as_slice();
+                assert_eq!(Header::decode(&mut buf), Ok(Header { list, payload_length: len }));
+                assert_eq!(buf.len(), len);
+            }
+        }
+
+        // Errors, and how far they advance the buffer.
+        let check = |input: &[u8], err, remaining| {
+            let mut buf = input;
+            assert_eq!(Header::decode(&mut buf), Err(err), "{input:?}");
+            assert_eq!(buf.len(), remaining, "{input:?}");
+        };
+        check(&hex!("B8"), Error::InputTooShort, 0);
+        check(&hex!("BA0100"), Error::InputTooShort, 2);
+        check(&hex!("B90038AA"), Error::LeadingZero, 1);
+        check(&hex!("BF00FFFFFFFFFFFFFF"), Error::LeadingZero, 0);
+        check(&hex!("B837AA"), Error::NonCanonicalSize, 1);
+        check(&hex!("BB01000000"), Error::InputTooShort, 0);
     }
 }
